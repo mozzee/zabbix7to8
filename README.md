@@ -10,10 +10,9 @@ Tested in production: 27 hosts and 4 custom templates moved from Zabbix 7.4.16 t
 
 | File | Purpose |
 |---|---|
-| `scripts/zabbix7to8_migrate.sh` | Copies hosts and the templates they need from Zabbix 7 to Zabbix 8 |
-| `scripts/zabbix_psk_apply.sh` | Applies agent encryption settings (PSK and certificate), which Zabbix never exports |
-| `scripts/zabbix_users_migrate.sh` | Copies media types, user roles, user groups (with permissions) and users |
-| `.gitignore` | Keeps run output, exports and key files out of Git |
+| `zabbix7to8_migrate.sh` | Copies hosts and the templates they need from Zabbix 7 to Zabbix 8 |
+| `zabbix_psk_apply.sh` | Applies agent encryption settings (PSK and certificate), which Zabbix never exports |
+| `zabbix_users_migrate.sh` | Copies media types, user roles, user groups (with permissions) and users |
 
 ## What gets migrated
 
