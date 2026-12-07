@@ -227,12 +227,20 @@ jq -c --arg ex "$EXCLUDE_USERS" \
     | ($nm[0]  | map({(.name): .mediatypeid}) | add // {}) as $nmt
     | .[]
     | select(.username | test($ex) | not)
+    # Zabbix 8 only accepts a home page URL relative to the frontend. Keep relative ones,
+    # turn "http://host/zabbix.php?..." into "zabbix.php?...", drop anything else.
+    | (.url // "") as $u
+    | (if $u == "" then null
+       elif ($u | test("://") | not) then $u
+       elif ($u | test("://[^/]+/(.*/)?(zabbix\\.php|[a-z_]+\\.php)")) then ($u | sub("^.*://[^/]+/(.*/)?"; ""))
+       else null end) as $url
     | {username,
+       url_note: (if $u != "" and $url != $u then "home page URL \"\($u)\" " + (if $url == null then "dropped" else "changed to \"\($url)\"" end) else null end),
        state: (if (.username | IN($have[])) then "exists"
                elif ((.userdirectoryid // "0") != "0") then "directory"
                else "new" end),
        role: .role.name,
-       params: ({username, name, surname, url, autologin, autologout, lang, refresh, theme, rows_per_page, timezone,
+       params: ({username, name, surname, url: $url, autologin, autologout, lang, refresh, theme, rows_per_page, timezone,
                  roleid: $role[.role.name],
                  usrgrps: [.usrgrps[]? | {usrgrpid: $grp[.name]} | select(.usrgrpid != null)],
                  medias:  [.medias[]?  | {mediatypeid: $nmt[$omt[.mediatypeid]], sendto, active, severity, period}
@@ -258,13 +266,24 @@ while IFS= read -r U; do
     if [[ $(jq '.params.usrgrps | length' <<<"$U") == 0 && $DRY_RUN == 0 ]]; then
         log "  FAILED $NAME: none of its user groups exist on Zabbix 8"; FAILED=$((FAILED + 1)); continue
     fi
-    if [[ $DRY_RUN == 1 ]]; then log "  WOULD create user: $NAME"; continue; fi
+    NOTE=$(jq -r '.url_note // empty' <<<"$U")
+    if [[ $DRY_RUN == 1 ]]; then log "  WOULD create user: $NAME${NOTE:+  ($NOTE)}"; continue; fi
 
     PARAMS=$(jq -c --arg p "$(randpass)" '.params + {passwd: $p}' <<<"$U")
     if q new user.create "$PARAMS" >/dev/null; then
-        log "  Created user: $NAME"; CREATED_USERS=$((CREATED_USERS + 1)); echo "$NAME" >> "$WORKDIR/users_created.txt"
+        log "  Created user: $NAME${NOTE:+  ($NOTE)}"; CREATED_USERS=$((CREATED_USERS + 1)); echo "$NAME" >> "$WORKDIR/users_created.txt"
+        continue
+    fi
+
+    # Retry with only the essentials, so one setting Zabbix 8 rejects doesn't block the user.
+    FIRST_ERR=$(err)
+    MIN=$(jq -c '{username, name, surname, roleid, usrgrps, medias, passwd} | with_entries(select(.value != null))' <<<"$PARAMS")
+    if q new user.create "$MIN" >/dev/null; then
+        log "  Created user: $NAME with essential settings only. Set its preferences by hand. Zabbix 8 rejected: $FIRST_ERR"
+        CREATED_USERS=$((CREATED_USERS + 1)); echo "$NAME" >> "$WORKDIR/users_created.txt"
+        echo "$NAME" >> "$WORKDIR/users_to_review.txt"
     else
-        log "  FAILED $NAME: $(err)"; FAILED=$((FAILED + 1))
+        log "  FAILED $NAME: $FIRST_ERR / retry: $(err)"; FAILED=$((FAILED + 1))
     fi
 done < "$WORKDIR/users.jsonl"
 
@@ -275,6 +294,7 @@ if [[ $DRY_RUN == 1 ]]; then
 else
     log "Created: $CREATED_ROLES roles, $CREATED_GROUPS user groups, $CREATED_USERS users. Updated groups: $UPDATED_GROUPS. Failed: $FAILED"
     [[ -s $WORKDIR/roles_to_review.txt ]] && log "Roles created with default rules, review them: $(tr '\n' ',' < "$WORKDIR/roles_to_review.txt" | sed 's/,$//')"
+    [[ -s $WORKDIR/users_to_review.txt ]] && log "Users created with essential settings only, review them: $(tr '\n' ',' < "$WORKDIR/users_to_review.txt" | sed 's/,$//')"
     log "NEXT: copy the password hashes (README, 'Users and passwords') so users keep their existing passwords."
 fi
 log "Full log: $LOG"
